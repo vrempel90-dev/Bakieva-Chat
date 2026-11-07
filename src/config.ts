@@ -24,7 +24,7 @@ const schema = z.object({
   META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).optional(),
   PUBLIC_BASE_URL: z.string().url().optional(),
   RAILWAY_PUBLIC_DOMAIN: z.string().min(1).optional(),
-  SUPPORT_PHONE: z.string().default("+77712841932"),
+  SUPPORT_PHONE: z.string().default("+77071937378"),
   SUBSCRIPTION_PRICE: z.coerce.number().int().positive().default(5000),
   SUBSCRIPTION_DAYS: z.coerce.number().int().positive().default(30),
   OFFER_URL: z.string().url(),
