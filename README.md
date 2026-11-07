@@ -45,7 +45,7 @@ Telegram-бот для продажи 30-дневной подписки на з
 Kaspi и номер поддержки уже имеют значения по умолчанию:
 
 - `KASPI_PAY_URL=https://pay.kaspi.kz/pay/8j1mpcx4`
-- `SUPPORT_PHONE=+77712841932`
+- `SUPPORT_PHONE=+77071937378`
 
 ## Права бота
 

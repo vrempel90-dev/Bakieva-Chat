@@ -9,7 +9,7 @@ const schema = z.object({
   PAID_CHAT_ID: z.string().min(1).optional(),
   NEWS_TARGET_CHAT_IDS: z.string().default(""),
   KASPI_PAY_URL: z.string().url().default("https://pay.kaspi.kz/pay/8j1mpcx4"),
-  SUPPORT_PHONE: z.string().default("+77712841932"),
+  SUPPORT_PHONE: z.string().default("+77071937378"),
   SUBSCRIPTION_PRICE: z.coerce.number().int().positive().default(5000),
   SUBSCRIPTION_DAYS: z.coerce.number().int().positive().default(30),
   OFFER_URL: z.string().url().optional(),

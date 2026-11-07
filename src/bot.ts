@@ -133,7 +133,7 @@ export function createBot() {
 
   bot.hears("Служба поддержки", async ctx => {
     await ctx.reply(
-      `Служба поддержки: ${config.SUPPORT_PHONE}`,
+      `Служба поддержки — Амина\nТелефон: ${config.SUPPORT_PHONE}`,
       { reply_markup: new InlineKeyboard().url("💬 Написать в поддержку", supportUrl()) }
     );
   });
