@@ -8,6 +8,7 @@ vi.mock("./db.js", () => ({
   dueAccessDeliveries: async () => [],
   LEGACY_EXPIRES_AT: new Date("2026-10-12")
 }));
+vi.mock("./whatsapp.js", () => ({ promptExistingSubscribersForWhatsApp: vi.fn() }));
 vi.mock("./access.js", () => ({ removeAccess: vi.fn(), sendAccess: vi.fn() }));
 import { schedulerActive, startScheduler } from "./scheduler.js";
 import type { Bot } from "grammy";

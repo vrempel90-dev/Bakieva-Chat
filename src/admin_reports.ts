@@ -22,7 +22,7 @@ export function formatAdminReport(
   return [
     `📊 <b>Bakieva Chat — ${label}</b>`,
     `🕒 Период: <b>${reportDate(stats.periodStart, stats.timezone)} — ${reportDate(stats.periodEnd, stats.timezone)}</b>`,
-    `Часовой пояс: <b>${stats.timezone}</b>. Kaspi-платежи учитываются по времени оплаты из фискального чека.`,
+    `Часовой пояс: <b>${stats.timezone}</b>. Показаны данные этого бота. Платежи и подписки Tribute учитываются отдельно.`,
     "",
     `👥 Новых клиентов: <b>${stats.newUsers}</b>`,
     `💳 Оплатили: <b>${stats.payingUsers}</b>`,

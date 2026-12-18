@@ -1,61 +1,41 @@
 import { Bot, InlineKeyboard, InputFile } from "grammy";
-import { createHash } from "node:crypto";
 import { config } from "./config.js";
 import {
   addAiChefKnowledge,
   adminStatsForDays,
   approvePayment,
-  approvePaymentByVerifiedReceipt,
-  beginPaymentSession,
-  beginPlanPaymentSession,
-  createPendingPayment,
-  claimLegacyManualInvite,
   ensureUser,
   getAiChefConversation,
-  getLegacyBillingProfile,
   getMarketingUsers,
-  getPendingPaymentForUser,
   listReceiptsForReview,
-  getPrice,
   getSetting,
   getTrialPdfAsset,
   getTrialVideoAsset,
   getTrialVideoPair,
-  getPaidChatId,
   getActiveSubscription,
   getUserLanguage,
   grantSubscription,
-  hasNewPricingPayment,
-  isLegacyPriceEligible,
-  isStandardPriceUser,
-  isSubscriptionActive,
   markManagedMainChatJoinApproved,
   listAiChefKnowledge,
   listPublishedContent,
-  registerLegacyMember,
   rejectPayment,
-  queueReceiptForReview,
   rememberAiChefMessage,
-  rememberCurrentChatMember,
   revokeSubscription,
-  setLegacyPriceEligible,
   setMarketing,
-  setPrice,
   setSetting,
   setTrialPdfTelegramFileId,
   setTrialVideoTelegramFileId,
   setUserLanguage,
   deleteAiChefKnowledge
 } from "./db.js";
-import { c, localeFor, type UserLanguage } from "./i18n.js";
+import { c, type UserLanguage } from "./i18n.js";
 import { formatAdminReport } from "./admin_reports.js";
 import { paidJoinRequestDecision, removeAccess, retryTelegram, sendAccess } from "./access.js";
 import { promptForWhatsApp, registerWhatsAppHandlers } from "./whatsapp.js";
-import { verifyKaspiReceiptPdf } from "./receipt_verifier.js";
 import { registerAdminPanel } from "./admin_panel.js";
 import { installMembershipHandlers } from "./membership.js";
 import { askAiChef, isLikelyChefQuestion } from "./ai_chef.js";
-import { getSubscriptionPlan, type PlanCode } from "./plans.js";
+import { TRIBUTE_URL, supportUrl } from "./payment_links.js";
 
 function languageKeyboard() {
   return new InlineKeyboard()
@@ -66,9 +46,7 @@ function languageKeyboard() {
 function mainMenu(lang: UserLanguage) {
   const ui = c(lang);
   return new InlineKeyboard()
-    .text(ui.payKz, "menu:pay:kz")
-    .row()
-    .text(ui.payCis, "menu:pay:cis")
+    .text(ui.payButton, "menu:pay")
     .row()
     .text(ui.trialButton, "menu:trial")
     .row()
@@ -106,6 +84,8 @@ function faqMenu(lang: UserLanguage) {
     .row()
     .text(ui.faq12Button, "faq:12")
     .row()
+    .text("13. " + ui.cancelButton, "faq:13")
+    .row()
     .text(ui.faqMain, "menu:main");
 }
 
@@ -141,11 +121,6 @@ function isAdmin(id?: number) {
   return typeof id === "number" && config.adminIds.has(id);
 }
 
-function supportUrl() {
-  const digits = config.SUPPORT_PHONE.replace(/\D/g, "");
-  return `https://wa.me/${digits}`;
-}
-
 function adminReportKeyboard() {
   return new InlineKeyboard()
     .text("📊 Сегодня", "admin:stats:1")
@@ -161,60 +136,24 @@ function adminPeriodLabel(days: number) {
   return "за 30 дней";
 }
 
-function isActiveChatMember(member: any) {
-  return member?.status === "member"
-    || member?.status === "administrator"
-    || member?.status === "creator"
-    || (member?.status === "restricted" && member?.is_member === true);
-}
-
 async function showPayment(bot: Bot, userId: number) {
-  const lang = await languageOf(userId);
-  const keyboard = new InlineKeyboard()
-    .text(lang === "ru" ? "💳 5 000 ₸ — 1 месяц" : "💳 5 000 ₸ — 1 ай", "pay:plan:monthly")
-    .row().text(lang === "ru" ? "⭐ 25 000 ₸ — 6 месяцев" : "⭐ 25 000 ₸ — 6 ай", "pay:plan:six_months")
-    .row().text(c(lang).faqMain, "menu:main");
-  await bot.api.sendMessage(userId, lang === "ru"
-    ? "Выберите тариф Bakieva Chat:\n\n• 5 000 ₸ — 1 месяц (30 дней)\n• 25 000 ₸ — 6 месяцев (180 дней)"
-    : "Bakieva Chat тарифін таңдаңыз:\n\n• 5 000 ₸ — 1 ай (30 күн)\n• 25 000 ₸ — 6 ай (180 күн)",
-    { reply_markup: keyboard });
-}
-
-async function showSelectedPlanPayment(bot: Bot, userId: number, planCode: PlanCode) {
-  const lang = await languageOf(userId);
-  const ui = c(lang);
-  const plan = getSubscriptionPlan(planCode);
-  if (!plan) throw new Error("Unknown subscription plan");
-
-  await beginPlanPaymentSession(userId, plan.code, plan.amount, plan.durationDays);
-  const kaspiUrl = await getSetting("new_kaspi_pay_url", "https://pay.kaspi.kz/pay/8j1mpcx4");
-  const formattedPrice = plan.amount.toLocaleString(localeFor(lang));
-  const duration = plan.code === "six_months" ? (lang === "ru" ? "6 месяцев" : "6 ай") :
-    (lang === "ru" ? "1 месяц" : "1 ай");
-  const kb = new InlineKeyboard().url(`${ui.kaspiButton} — ${formattedPrice} ₸`,kaspiUrl)
-    .row().text(ui.faqMain,"menu:main");
-  await bot.api.sendMessage(userId,lang === "ru"
-    ? `Выбран тариф: ${formattedPrice} ₸ — ${duration}.\n\nОплатите точную сумму через Kaspi. После оплаты скачайте фискальный чек Kaspi в формате PDF и отправьте PDF-файл сюда. Бот сверит сумму, получателя и данные чека и активирует выбранный срок доступа.`
-    : `Таңдалған тариф: ${formattedPrice} ₸ — ${duration}.\n\nKaspi арқылы дәл осы соманы төлеңіз. Төлемнен кейін Kaspi фискалдық чегін PDF ретінде жіберіңіз. Бот деректерді тексеріп, таңдалған мерзімге қолжетімділікті береді.`,
-    { reply_markup: kb });
-}
-
-async function showCisPayment(bot: Bot, userId: number) {
-  const lang = await languageOf(userId);
-  const ui = c(lang);
+  const ui = c(await languageOf(userId));
   const kb = new InlineKeyboard()
-    .url(
-      ui.cisPayButton,
-      "https://t.me/tribute/app?startapp=s1a2A"
-    )
-    .row()
-    .text(ui.faqMain, "menu:main");
+    .url(ui.tributeButton, TRIBUTE_URL)
+    .row().text(ui.cancelButton, "faq:13")
+    .row().url(ui.supportButton, supportUrl())
+    .row().text(ui.faqMain, "menu:main");
+  await bot.api.sendMessage(userId, formatBlock(ui.paymentText), {
+    parse_mode: "HTML", reply_markup: kb
+  });
+}
 
-  await bot.api.sendMessage(
-    userId,
-    formatBlock(ui.cisPaymentText),
-    { parse_mode: "HTML", reply_markup: kb }
-  );
+async function showReceiptHelp(bot: Bot, userId: number) {
+  const ui = c(await languageOf(userId));
+  await bot.api.sendMessage(userId, ui.receiptHelp, {
+    reply_markup: new InlineKeyboard().url(ui.supportButton, supportUrl())
+      .row().text(ui.faqMain, "menu:main")
+  });
 }
 
 export function createBot() {
@@ -230,51 +169,6 @@ export function createBot() {
     }
   }
 
-  async function claimLegacy5000(userId: number) {
-    if (await isLegacyPriceEligible(userId)) {
-      return { ok: true as const, already: true as const };
-    }
-
-    const closedAt = await getSetting("legacy_5000_claim_closed_at", "");
-    if (closedAt) {
-      return { ok: false as const, reason: "closed" as const };
-    }
-
-    // A join observed after the pricing cutoff is explicitly marked as standard.
-    // This prevents any new member from claiming the grandfathered 5k price.
-    if (await isStandardPriceUser(userId)) {
-      return { ok: false as const, reason: "new_pricing" as const };
-    }
-
-    // Anyone who has already paid one of the new 10k/25k plans is a new-pricing
-    // customer and must never be converted into the grandfathered 5k cohort.
-    if (await hasNewPricingPayment(userId)) {
-      return { ok: false as const, reason: "new_pricing" as const };
-    }
-
-    const paidChatId = await getPaidChatId();
-    if (!paidChatId) {
-      return { ok: false as const, reason: "chat_not_configured" as const };
-    }
-
-    try {
-      const member = await bot.api.getChatMember(paidChatId, userId);
-      if (!isActiveChatMember(member)) {
-        return { ok: false as const, reason: "not_member" as const };
-      }
-
-      await setLegacyPriceEligible(userId, true, "verified_old_paid_chat_2026-10-06");
-      await registerLegacyMember(userId);
-      await rememberCurrentChatMember(paidChatId, userId, "manual");
-      return { ok: true as const, already: false as const };
-    } catch (error: any) {
-      if (error?.error_code === 400 || error?.error_code === 403) {
-        return { ok: false as const, reason: "not_member" as const };
-      }
-      throw error;
-    }
-  }
-
   async function showFaq(userId: number) {
     const lang = await languageOf(userId);
     const ui = c(lang);
@@ -287,7 +181,7 @@ export function createBot() {
 
   async function showFaqAnswer(
     userId: number,
-    key: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12"
+    key: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13"
   ) {
     const lang = await languageOf(userId);
     const ui = c(lang);
@@ -304,32 +198,16 @@ export function createBot() {
       "9": `${ui.faq9Q}\n\n${ui.faq9A}`,
       "10": `${ui.faq10Q}\n\n${ui.faq10A}`,
       "11": `${ui.faq11Q}\n\n${ui.faq11A}`,
-      "12": `${ui.faq12Q}\n\n${ui.faq12A}`
+      "12": `${ui.faq12Q}\n\n${ui.faq12A}`,
+      "13": ui.cancelGuide
     };
 
     await bot.api.sendMessage(userId, answers[key], {
-      reply_markup: faqAnswerKeyboard(lang)
+      reply_markup: key === "13"
+        ? new InlineKeyboard().url("@Tribute", "https://t.me/Tribute")
+            .row().text(ui.faqBack, "menu:faq").row().text(ui.faqMain, "menu:main")
+        : faqAnswerKeyboard(lang)
     });
-  }
-
-  async function downloadTelegramFile(fileId: string) {
-    const file = await bot.api.getFile(fileId);
-    if (!file.file_path) throw new Error("Telegram file path is missing");
-    const response = await fetch(`https://api.telegram.org/file/bot${config.BOT_TOKEN}/${file.file_path}`, {
-      signal: AbortSignal.timeout(10_000)
-    });
-    if (!response.ok) throw new Error(`Telegram file HTTP ${response.status}`);
-    const size = Number(response.headers.get("content-length") ?? "0");
-    if (size > 10_000_000) throw new Error("Receipt PDF is too large");
-    if (!response.body) throw new Error("Empty Telegram download");
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of response.body) {
-      total += chunk.byteLength;
-      if (total > 10_000_000) throw new Error("Receipt PDF is too large");
-      chunks.push(Buffer.from(chunk));
-    }
-    return Buffer.concat(chunks);
   }
 
   async function sendReviewToAdmins(id: number, userId: number, amount: number, fileId: string,
@@ -350,129 +228,6 @@ export function createBot() {
     }
   }
 
-  async function processReceiptPdf(userId: number, pdf: Buffer, fileId: string) {
-    const lang = await languageOf(userId);
-    const ui = c(lang);
-    const pending = await getPendingPaymentForUser(userId);
-    if (!pending) {
-      await bot.api.sendMessage(
-        userId,
-        lang === "ru"
-          ? "Сначала откройте раздел оплаты и выберите тариф. После этого отправьте PDF-чек."
-          : "Алдымен төлем бөлімін ашып, тарифті таңдаңыз. Содан кейін PDF-чекті жіберіңіз."
-      );
-      return;
-    }
-
-    const verification = await verifyKaspiReceiptPdf({
-      buffer: pdf,
-      expectedAmount: pending.amount,
-      expectedMerchantBin: config.KASPI_MERCHANT_BIN,
-      maxAgeMinutes: config.KASPI_RECEIPT_MAX_AGE_MINUTES,
-      paymentRequestedAt: pending.requestedAt
-    });
-
-    if (!verification.ok) {
-      console.info(JSON.stringify({ event: "receipt_verification_failed", userId, code: verification.code }));
-      if (["receipt_id_unreadable", "fetch_failed", "not_fiscal", "amount_unreadable",
-        "merchant_unreadable", "date_unreadable"].includes(verification.code)) {
-        const hash = createHash("sha256").update(pdf).digest("hex");
-        const queued = await queueReceiptForReview(userId, hash, fileId, verification.code);
-        if (queued.status === "used") { await bot.api.sendMessage(userId, ui.receiptUsed); return; }
-        if (queued.status === "already_pending") {
-          await bot.api.sendMessage(userId, ui.receiptReviewPending);
-          return;
-        }
-        if (queued.status === "queued") {
-          if (queued.isNew) await sendReviewToAdmins(queued.id, userId, pending.amount, fileId, verification.code);
-          await bot.api.sendMessage(userId, ui.receiptReviewPending);
-          return;
-        }
-      }
-      const localized =
-        ui.receiptErrors[verification.code as keyof typeof ui.receiptErrors] ??
-        verification.message;
-      await bot.api.sendMessage(userId, `❌ ${localized.replace(/^❌\s*/, "")}`);
-      return;
-    }
-
-    console.info(JSON.stringify({ event: "receipt_verified", userId }));
-
-    const approved = await approvePaymentByVerifiedReceipt(userId, verification.receipt,
-      createHash("sha256").update(pdf).digest("hex"));
-    if (!approved.ok) {
-      if (approved.reason === "receipt_used") {
-        await bot.api.sendMessage(userId, ui.receiptUsed);
-        return;
-      }
-      await bot.api.sendMessage(userId, ui.receiptApplyFailed);
-      return;
-    }
-
-    if (approved.newlyApproved) {
-      console.info(JSON.stringify({ event: "payment_approved", userId, paymentId: approved.paymentId }));
-      console.info(JSON.stringify({ event: "subscription_activated", userId, paymentId: approved.paymentId }));
-    }
-
-    try {
-      if (approved.newlyApproved) {
-        const legacyProfile = await getLegacyBillingProfile(userId);
-        if (legacyProfile) {
-          const due = new Date(`${legacyProfile.nextDueDate}T00:00:00`).toLocaleDateString(localeFor(lang));
-          await bot.api.sendMessage(
-            userId,
-            lang === "ru"
-              ? `✅ Оплата 5 000 ₸ подтверждена. Старая стоимость сохранена за вашим аккаунтом. Следующая дата продления — ${due}. В этот день бот автоматически пришлёт напоминание и кнопку оплаты 5 000 ₸.`
-              : `✅ 5 000 ₸ төлем расталды. Ескі баға аккаунтыңызға сақталды. Келесі ұзарту күні — ${due}. Сол күні бот автоматты түрде еске салу және 5 000 ₸ төлем батырмасын жібереді.`
-          );
-        } else {
-          await bot.api.sendMessage(userId, ui.receiptApproved);
-        }
-      }
-      await sendAccess(bot, userId, approved.activeUntil);
-    } catch (error) {
-      console.error("Automatic access delivery failed after verified receipt", {
-        userId,
-        paymentId: approved.paymentId,
-        error
-      });
-
-      try {
-        await bot.api.sendMessage(userId, lang === "ru"
-          ? "✅ Оплата подтверждена, подписка активна. Возникла техническая проблема с выдачей доступа. Повторно оплачивать не нужно."
-          : "✅ Төлем расталды, жазылым белсенді. Қолжетімділікті беруде техникалық мәселе туындады. Қайта төлеудің қажеті жоқ.");
-      } catch (notifyError) { console.error("access_user_notification_failed", { userId, notifyError }); }
-
-      for (const adminId of config.adminIds) {
-        try {
-          await bot.api.sendMessage(
-            adminId,
-            [
-              "⚠️ Оплата подтверждена, но ссылки доступа не выданы",
-              `Пользователь: ${userId}`,
-              `Платёж: #${approved.paymentId}`,
-              "Проверьте права бота на создание пригласительных ссылок и привязку платного чата/канала."
-            ].join("\n")
-          );
-        } catch (notifyError) {
-          console.error("Could not notify admin about access delivery failure", {
-            adminId,
-            userId,
-            notifyError
-          });
-        }
-      }
-    }
-    if (approved.newlyApproved) {
-      try { await promptForWhatsApp(bot, userId); }
-      catch (error) {
-        console.error("whatsapp_prompt_failed", {
-          userId, type: error instanceof Error ? error.name : "Error"
-        });
-      }
-    }
-  }
-
   bot.use(async (ctx, next) => {
     if (ctx.from) await ensureUser(ctx.from);
     await next();
@@ -484,7 +239,9 @@ export function createBot() {
   // The decision helper protects unrelated join requests in the shared main chat.
   bot.on("chat_join_request", async ctx => {
     const request = ctx.chatJoinRequest;
-    const inviteUrl = request.invite_link?.invite_link;
+    // Tribute and other administrators handle their own invitations independently.
+    if (request.invite_link?.creator.id !== ctx.me.id) return;
+    const inviteUrl = request.invite_link.invite_link;
     const decision = await paidJoinRequestDecision(request.chat.id, request.from.id, inviteUrl);
     if (decision.action === "ignore") return;
     try {
@@ -517,7 +274,7 @@ export function createBot() {
   }
 
   async function buildAiChefKnowledge(language: UserLanguage) {
-    const ui = c("ru");
+    const ui = c(language);
     const [customKnowledge, published] = await Promise.all([
       listAiChefKnowledge(language, 50),
       listPublishedContent(50)
@@ -525,11 +282,10 @@ export function createBot() {
 
     const base = [
       "О Bakieva Chat:",
-      "• Для всех участников: 5 000 ₸ за месяц или 25 000 ₸ за 6 месяцев.",
-      "• Для участников сохранённой акционной группы действует персональный тариф 5 000 ₸ за 30 дней.",
-      "• Подписку можно оплатить на один месяц и потом не продлевать.",
-      "• Для Казахстана оплата идёт через Kaspi в боте. Для других стран в боте есть отдельная кнопка оплаты.",
-      "• За 3 дня до окончания доступа бот напоминает о продлении. После повторной оплаты новый срок добавляется к действующему.",
+      "• Для всех стран единственный способ оплаты — Tribute. Не предлагай другие способы оплаты или отправку чеков. При расхождениях с архивными материалами следуй этим правилам.",
+      `• ${ui.faq6A}`,
+      `• ${ui.cancelGuide}`,
+      `• Поддержка Bakieva Chat: ${supportUrl()}`,
       `• ${ui.faq1A}`,
       `• ${ui.faq3A}`,
       `• ${ui.faq4A}`,
@@ -544,12 +300,12 @@ export function createBot() {
       "Важно: если конкретного рецепта, урока, таблицы или точной навигации нет ниже в каталоге/базе знаний, нельзя утверждать, что он есть или что его нет."
     ];
 
-    const custom = customKnowledge.map(item =>
+    const custom = customKnowledge.filter(item => !/kaspi|каспи/iu.test(item.title + " " + item.body)).map(item =>
       `[База #${item.id}] ${item.title}: ${item.body}`
     );
 
     const catalog = published
-      .filter(item => item.title || item.body)
+      .filter(item => (item.title || item.body) && !/kaspi|каспи/iu.test(item.title + " " + item.body))
       .map(item => {
         const title = item.title?.trim() || `Материал #${item.id}`;
         const body = item.body?.trim() || "";
@@ -775,8 +531,6 @@ export function createBot() {
     await next();
   });
 
-  // Join requests are intentionally left pending for Telegram group/channel administrators.
-  // The bot neither approves nor declines membership requests automatically.
   bot.command("start", async ctx => {
     if (!ctx.from) return;
 
@@ -784,7 +538,7 @@ export function createBot() {
     // Promotional deep links cannot grant a distinct legacy tariff.
     if (payload.startsWith("old5k_") || payload.toLowerCase() === "legacy5000" ||
         payload.toLowerCase() === "legacy2026") {
-      await showPayment(bot,ctx.from.id);
+      await showPayment(bot, ctx.from.id);
       return;
     }
 
@@ -827,8 +581,8 @@ export function createBot() {
     if (!ctx.from) return;
     const lang = await languageOf(ctx.from.id);
     await ctx.reply(lang === "ru"
-      ? "Команды: /start, /menu, /language, /access, /privacy. Если доступ после оплаты не пришёл, отправьте /access или обратитесь в поддержку."
-      : "Командалар: /start, /menu, /language, /access, /privacy. Төлемнен кейін қолжетімділік келмесе, /access жіберіңіз немесе қолдау қызметіне жазыңыз.",
+      ? "Команды: /start, /menu, /language, /access, /privacy. Подписки в Tribute → @Tribute. Поддержка в WhatsApp: " + config.SUPPORT_PHONE + "."
+      : "Командалар: /start, /menu, /language, /access, /privacy. Tribute жазылымдары → @Tribute. WhatsApp қолдау қызметі: " + config.SUPPORT_PHONE + ".",
       { reply_markup: mainMenu(lang) });
   });
 
@@ -844,7 +598,10 @@ export function createBot() {
     const lang = await languageOf(userId);
     const ui = c(lang);
     const aboutKey = lang === "ru" ? "about_text_ru_v3" : "about_text_kk_v3";
-    const aboutText = await getSetting(aboutKey, ui.about);
+    const savedAbout = await getSetting(aboutKey, ui.about);
+    // A custom description from before the switch may still advertise the retired checkout.
+    const aboutText = /kaspi|каспи|каспий/iu.test(savedAbout)
+      ? ui.about : savedAbout;
 
     const freeUrl = await getSetting("free_channel_url", config.FREE_CHANNEL_URL ?? "");
     if (freeUrl) {
@@ -891,12 +648,12 @@ export function createBot() {
     await showFaq(ctx.from.id);
   });
 
-  bot.callbackQuery(/^faq:(1|2|3|4|5|6|7|8|9|10|11|12)$/, async ctx => {
+  bot.callbackQuery(/^faq:(1|2|3|4|5|6|7|8|9|10|11|12|13)$/, async ctx => {
     await ctx.answerCallbackQuery();
     await removeCallbackScreen(ctx);
     await showFaqAnswer(
       ctx.from.id,
-      ctx.match[1] as "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12"
+      ctx.match[1] as "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13"
     );
   });
 
@@ -1145,123 +902,43 @@ export function createBot() {
     await sendTrial(ctx.from.id);
   });
 
-  bot.callbackQuery("menu:pay:kz", async ctx => {
+  // Old inline keyboards and renewal reminders must never create local payments.
+  bot.callbackQuery(/^(?:menu:pay(?::kz|:cis)?|pay:start|pay:plan:(?:monthly|six_months|legacy_monthly|five_months))$/, async ctx => {
     await ctx.answerCallbackQuery();
     await removeCallbackScreen(ctx);
     await showPayment(bot, ctx.from.id);
   });
 
-  bot.callbackQuery("menu:pay:cis", async ctx => {
+  bot.hears(/^(Оплатить подписку|Жазылымды төлеу|Оплата для всех стран|Барлық елдер үшін төлем)$/i, async ctx => {
+    if (ctx.from && ctx.chat.type === "private") await showPayment(bot, ctx.from.id);
+  });
+
+  // Someone using an old receipt button may have already paid. Do not request a second payment.
+  bot.callbackQuery(["pay:verify", "pay:claim"], async ctx => {
     await ctx.answerCallbackQuery();
-    await removeCallbackScreen(ctx);
-    await showCisPayment(bot, ctx.from.id);
+    await showReceiptHelp(bot, ctx.from.id);
   });
 
-  bot.callbackQuery("menu:pay", async ctx => {
-    await ctx.answerCallbackQuery();
-    await removeCallbackScreen(ctx);
-    await showPayment(bot, ctx.from.id);
-  });
-
-  bot.hears(/^(Оплатить подписку|Жазылымды төлеу)$/i, async ctx => {
-    if (!ctx.from) return;
-    await showPayment(bot, ctx.from.id);
-  });
-
-  bot.callbackQuery("pay:start", async ctx => {
-    await ctx.answerCallbackQuery();
-    await removeCallbackScreen(ctx);
-    await showPayment(bot, ctx.from.id);
-  });
-
-  bot.callbackQuery(/^pay:plan:(monthly|six_months)$/, async ctx => {
-    await ctx.answerCallbackQuery();
-    await removeCallbackScreen(ctx);
-    await showSelectedPlanPayment(bot,ctx.from.id,ctx.match[1] as PlanCode);
-  });
-  bot.callbackQuery(/^pay:plan:(legacy_monthly|five_months)$/, async ctx => {
-    await ctx.answerCallbackQuery({text:"Тарифы обновлены. Выберите один из двух вариантов."});
-    await removeCallbackScreen(ctx);
-    await showPayment(bot,ctx.from.id);
-  });
-
-  bot.callbackQuery("pay:verify", async ctx => {
-    const pending = await getPendingPaymentForUser(ctx.from.id);
-    if (!pending) {
-      const lang = await languageOf(ctx.from.id);
-      await ctx.answerCallbackQuery({ text: c(lang).openPaymentFirst, show_alert: true });
-      return;
-    }
-    const lang = await languageOf(ctx.from.id);
-    const ui = c(lang);
-    await ctx.answerCallbackQuery({ text: ui.sendReceiptShort });
-    await ctx.reply(
-      ui.sendPdfReceipt
-    );
-  });
-
-  bot.callbackQuery("pay:claim", async ctx => {
-    const pending = await getPendingPaymentForUser(ctx.from.id);
-    if (!pending) {
-      const lang = await languageOf(ctx.from.id);
-      await ctx.answerCallbackQuery({ text: c(lang).openPaymentFirst, show_alert: true });
-      return;
-    }
-    const lang = await languageOf(ctx.from.id);
-    const ui = c(lang);
-    await ctx.answerCallbackQuery({ text: ui.sendReceiptShort });
-    await ctx.reply(ui.sendPdfReceiptShort);
-  });
-
-  bot.hears(/https:\/\/receipt\.kaspi\.kz\/\S+/i, async ctx => {
-    if (!ctx.from) return;
-    const pending = await getPendingPaymentForUser(ctx.from.id);
-    if (!pending) return;
-    const lang = await languageOf(ctx.from.id);
-    await ctx.reply(c(lang).sendPdfInsteadOfLink);
-  });
-
-  bot.on("message:photo", async ctx => {
-    if (!ctx.from) return;
-    const pending = await getPendingPaymentForUser(ctx.from.id);
-    if (!pending) return;
-    const lang = await languageOf(ctx.from.id);
-    await ctx.reply(c(lang).photoRejected);
+  bot.hears(/https:\/\/receipt\.kaspi\.kz\//i, async ctx => {
+    if (ctx.from && ctx.chat.type === "private") await showReceiptHelp(bot, ctx.from.id);
   });
 
   bot.on("message:document", async ctx => {
-    if (!ctx.from) return;
-    const document = ctx.message.document;
-    const isPdf = document.mime_type === "application/pdf";
-    const lang = await languageOf(ctx.from.id);
-    const ui = c(lang);
-    if (!isPdf) {
-      await ctx.reply(ui.pdfOnly);
-      return;
-    }
-
-    if (document.file_size && document.file_size > 10_000_000) {
-      await ctx.reply(ui.pdfTooLarge);
-      return;
-    }
-
-    await ctx.reply(ui.pdfChecking);
-    try {
-      const pdf = await downloadTelegramFile(document.file_id);
-      await processReceiptPdf(ctx.from.id, pdf, document.file_id);
-    } catch (error) {
-      console.error("PDF receipt processing failed", { userId: ctx.from.id, error });
-      const active = await getActiveSubscription(ctx.from.id).catch(() => null);
-      await ctx.reply(active
-        ? (lang === "ru" ? "Подписка активна. Если ссылки не пришли, отправьте /access — повторно оплачивать не нужно." : "Жазылым белсенді. Сілтемелер келмесе, /access жіберіңіз — қайта төлемеңіз.")
-        : ui.pdfFailed);
+    if (ctx.chat.type === "private" && ctx.message.document.mime_type === "application/pdf") {
+      await showReceiptHelp(bot, ctx.from.id);
     }
   });
 
   bot.command("access", async ctx => {
     if (!ctx.from) return;
     const activeUntil = await getActiveSubscription(ctx.from.id);
-    if (!activeUntil) { await ctx.reply(c(await languageOf(ctx.from.id)).paidOnly); return; }
+    if (!activeUntil) {
+      const ui = c(await languageOf(ctx.from.id));
+      await ctx.reply(ui.paidOnly, {
+        reply_markup: new InlineKeyboard().url(ui.supportButton, supportUrl())
+      });
+      return;
+    }
     try { await sendAccess(bot, ctx.from.id, activeUntil); }
     catch { await ctx.reply((await languageOf(ctx.from.id)) === "ru"
       ? "Подписка активна, но ссылки пока не удалось выдать. Повторно оплачивать не нужно."
@@ -1311,7 +988,9 @@ export function createBot() {
         type: error instanceof Error ? error.name : "Error" });
     }
     await ctx.answerCallbackQuery({ text: "Оплата подтверждена" });
-    await ctx.editMessageText(`✅ Оплата #${id} подтверждена администратором ${ctx.from.id}.`);
+    const result = `✅ Оплата #${id} подтверждена администратором ${ctx.from.id}.`;
+    if (ctx.callbackQuery.message?.document) await ctx.editMessageCaption({ caption: result });
+    else await ctx.editMessageText(result);
   });
 
   bot.callbackQuery(/^pay:reject:(\d+)$/, async ctx => {
@@ -1331,7 +1010,9 @@ export function createBot() {
       reply_markup: new InlineKeyboard().url(ui.supportButton, supportUrl())
     });
     await ctx.answerCallbackQuery({ text: "Заявка отклонена" });
-    await ctx.editMessageText(`❌ Оплата #${id} отклонена администратором ${ctx.from.id}.`);
+    const result = `❌ Оплата #${id} отклонена администратором ${ctx.from.id}.`;
+    if (ctx.callbackQuery.message?.document) await ctx.editMessageCaption({ caption: result });
+    else await ctx.editMessageText(result);
   });
 
   bot.callbackQuery("marketing:off", async ctx => {
@@ -1426,34 +1107,11 @@ export function createBot() {
     await ctx.reply(`Доступ ${userId} отозван.`);
   });
 
-  bot.command("price", async ctx => {
-    if (!ctx.from || !isAdmin(ctx.from.id)) return;
-    await ctx.reply("Для всех участников Bakieva Chat доступны только два тарифа:\n• 5 000 ₸ — 1 месяц (30 дней)\n• 25 000 ₸ — 6 месяцев (180 дней).");
-  });
-  bot.command("legacy_price", async ctx => {
-    if (!ctx.from || !isAdmin(ctx.from.id)) return;
-    await ctx.reply("Специальных тарифов больше нет. Оба тарифа доступны всем клиентам.");
-  });
-
-  bot.command("kaspi_url", async ctx => {
-    if (!ctx.from || !ctx.message || !isAdmin(ctx.from.id)) return;
-    const value = ctx.message.text.replace(/^\/kaspi_url(?:@\w+)?\s*/i, "").trim();
-    try {
-      const url = new URL(value);
-      if (url.protocol !== "https:" || url.hostname !== "pay.kaspi.kz") {
-        throw new Error("Wrong Kaspi host");
-      }
-    } catch {
-      await ctx.reply("Формат: /kaspi_url https://pay.kaspi.kz/pay/...");
-      return;
-    }
-    await setSetting("new_kaspi_pay_url", value);
-    await ctx.reply("✅ Kaspi-ссылка для НОВЫХ тарифов 10 000/25 000 ₸ обновлена.");
-  });
-
-  bot.command("legacy_kaspi_url", async ctx => {
-    if (!ctx.from || !isAdmin(ctx.from.id)) return;
-    await ctx.reply("Для всех клиентов теперь одна ссылка Kaspi. Изменить: /kaspi_url https://pay.kaspi.kz/pay/...");
+  bot.command(["price", "legacy_price", "kaspi_url", "legacy_kaspi_url"], async ctx => {
+    if (!isAdmin(ctx.from?.id)) return;
+    await ctx.reply("Оплата для всех стран — через Tribute. Тарифы настраиваются в Tribute.", {
+      reply_markup: new InlineKeyboard().url("Открыть Tribute", TRIBUTE_URL)
+    });
   });
 
   bot.command("set", async ctx => {

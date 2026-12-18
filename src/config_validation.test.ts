@@ -8,7 +8,7 @@ const environment = {
   PAID_CHAT_ID: "-1002222222222",
   PAID_MAIN_CHAT_ID: "-1004333394152",
   TALK_CHAT_ID: "-1004333394152",
-  KASPI_MERCHANT_BIN: "123456789012",
+  SUPPORT_PHONE: "+7 700 000 00 01",
   OFFER_URL: "https://example.com/offer",
   PRIVACY_URL: "https://example.com/privacy",
   DATA_CONSENT_URL: "https://example.com/consent",
@@ -21,6 +21,17 @@ describe("production configuration errors identify the invalid key", () => {
     for (const [name, value] of Object.entries(environment)) vi.stubEnv(name, value);
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it("starts without a local checkout and uses the new support contact", async () => {
+    vi.stubEnv("KASPI_MERCHANT_BIN", undefined);
+    const { config } = await import("./config.js");
+    expect(config.SUPPORT_PHONE).toBe("+77000000001");
+  });
+
+  it("rejects an invalid WhatsApp destination", async () => {
+    vi.stubEnv("SUPPORT_PHONE", "invalid");
+    await expect(import("./config.js")).rejects.toThrow("SUPPORT_PHONE");
+  });
 
   it("allows the operator-confirmed channel and Болталка pairing", async () => {
     const { config } = await import("./config.js");
