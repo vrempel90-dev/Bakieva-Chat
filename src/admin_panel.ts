@@ -1,3 +1,4 @@
+import { TRIBUTE_URL } from "./payment_links.js";
 import type { Bot } from "grammy";
 import { InlineKeyboard } from "grammy";
 import { createHash, randomBytes } from "node:crypto";
@@ -14,7 +15,6 @@ import {
   forgetCurrentChatMember,
   getLegacyMembers,
   getMarketingUsers,
-  getPrice,
   getPayment,
   getActiveSubscription,
   getAdminClient,
@@ -200,7 +200,7 @@ function adminHomeKeyboard() {
     .text("📊 Статистика", "panel:stats:1")
     .text("👥 Клиенты / оплаты", "panel:clients:all:0")
     .row()
-    .text("💰 Тарифы / Kaspi", "panel:price")
+    .text("💰 Оплата через Tribute", "panel:price")
     .row()
     .text("🎬 Загрузить видео", "panel:new:video")
     .text("📰 Добавить новость", "panel:new:news")
@@ -479,11 +479,10 @@ async function showAdminClientPayments(
 
 async function showAdminHome(bot: Bot, userId: number) {
   const s = await adminStatsForDays(1);
-  const price = await getPrice();
   const text = [
     "🛠 Админ-панель Bakieva Chat",
     "",
-    `Цена подписки: ${price.toLocaleString("ru-RU")} ₸`,
+    "Новые подписки оформляются в Tribute и в эту статистику не входят.",
     `Новых пользователей сегодня: ${s.newUsers}`,
     `Активных подписок: ${s.activeSubscriptions}`,
     `Оплат сегодня: ${s.payments}`,
@@ -917,9 +916,7 @@ async function showLegacyPanel(bot: Bot, userId: number) {
   await bot.api.sendMessage(userId,[
     "👥 Участники Bakieva Chat",
     chatCount===null?"Количество участников недоступно":`Участников: ${chatCount}`,
-    "Действует единая цена для всех:",
-    "5 000 ₸ — 1 месяц (30 дней)",
-    "25 000 ₸ — 6 месяцев (180 дней).",
+    "Новые подписки оформляются в Tribute.",
     "Оплаченные ранее сроки сохраняются."
   ].join("\n"),{reply_markup:new InlineKeyboard().text("🏠 Админка","panel:home")});
 }
@@ -1016,23 +1013,6 @@ export function registerAdminPanel(bot: Bot) {
     try { await sendAccess(bot, userId, until); await ctx.reply(`Доступ для ${userId} отправлен повторно.`); }
     catch { await ctx.reply(`Подписка ${userId} активна, но выдача доступа пока не удалась. Проверьте диагностику.`); }
   });
-  bot.command("start", async (ctx, next) => {
-    const from = ctx.from;
-    if (!from) {
-      await next();
-      return;
-    }
-    const payload = String(ctx.match ?? "").trim();
-    if (payload !== "legacy2026") {
-      await next();
-      return;
-    }
-
-    await ctx.reply(
-      "Эта старая ссылка больше не используется. Если вы существующий клиент с тарифом 5 000 ₸, запросите у администратора новую персональную ссылку."
-    );
-  });
-
   bot.command("admin", async ctx => {
     const from = ctx.from;
     if (!from) return;
@@ -1069,7 +1049,7 @@ export function registerAdminPanel(bot: Bot) {
   });
   bot.command("legacy_link",async ctx=>{
     if(!isAdmin(ctx.from?.id))return;
-    await ctx.reply("Старые персональные ссылки отключены; все клиенты выбирают два общих тарифа.");
+    await ctx.reply("Старые персональные ссылки отключены. Для новых подписок используйте Tribute.");
   });
 
   bot.callbackQuery(/^panel:stats:(1|7|30)$/, async ctx => {
@@ -1151,17 +1131,11 @@ export function registerAdminPanel(bot: Bot) {
     if(!isAdmin(ctx.from.id)){
       await ctx.answerCallbackQuery({text:"Нет доступа",show_alert:true});return;
     }
-    const kaspiUrl=await getSetting("new_kaspi_pay_url","https://pay.kaspi.kz/pay/8j1mpcx4");
     await ctx.answerCallbackQuery();
-    await ctx.reply([
-      "💰 Два тарифа Bakieva Chat — для всех",
-      "",
-      "💳 5 000 ₸ — 1 месяц (30 дней)",
-      "⭐ 25 000 ₸ — 6 месяцев (180 дней)",
-      "",
-      `Kaspi: ${kaspiUrl}`,
-      "Для изменения: /kaspi_url https://pay.kaspi.kz/pay/..."
-    ].join("\n"),{reply_markup:new InlineKeyboard().text("🏠 Админка","panel:home")});
+    await ctx.reply("Оплата для всех стран — через Tribute. Тарифы настраиваются в Tribute.", {
+      reply_markup: new InlineKeyboard().url("Открыть Tribute", TRIBUTE_URL)
+        .row().text("🏠 Админка", "panel:home")
+    });
   });
 
   bot.callbackQuery("panel:instagram", async ctx => {
@@ -1735,7 +1709,7 @@ export function registerAdminPanel(bot: Bot) {
   bot.callbackQuery("legacy:notice", async ctx => {
     if (!isAdmin(ctx.from.id)) return;
     await ctx.answerCallbackQuery({
-      text: "Общие рассылки старым участникам отключены. Используйте персональную ссылку 5 000 ₸.",
+      text: "Общие рассылки старым участникам отключены. Для новых подписок используйте Tribute.",
       show_alert: true
     });
   });
@@ -1759,7 +1733,7 @@ export function registerAdminPanel(bot: Bot) {
   bot.callbackQuery("legacy:5000open", async ctx => {
     if (!isAdmin(ctx.from.id)) return;
     await ctx.answerCallbackQuery({
-      text: "Для старых клиентов создавайте одноразовые персональные ссылки.",
+      text: "Для новых подписок используйте Tribute.",
       show_alert: true
     });
   });
@@ -1767,7 +1741,7 @@ export function registerAdminPanel(bot: Bot) {
   bot.callbackQuery("legacy:import", async ctx => {
     if (!isAdmin(ctx.from.id)) return;
     await ctx.answerCallbackQuery({
-      text: "Массовый импорт отключён. Для старого клиента создайте персональную ссылку 5 000 ₸.",
+      text: "Массовый импорт отключён. Для новых подписок используйте Tribute.",
       show_alert: true
     });
   });

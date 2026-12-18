@@ -16,6 +16,7 @@ import {
 import { removeAccess, sendAccess } from "./access.js";
 import { promptExistingSubscribersForWhatsApp } from "./whatsapp.js";
 import { formatAdminReport } from "./admin_reports.js";
+import { supportUrl } from "./payment_links.js";
 import { c, localeFor } from "./i18n.js";
 
 export let schedulerActive = false;
@@ -91,7 +92,8 @@ async function run(bot: Bot) {
     try {
       const lang = await getUserLanguage(sub.userId);
       const ui = c(lang);
-      const kb = new InlineKeyboard().text(ui.renewButton, "pay:start");
+      const kb = new InlineKeyboard().text(ui.renewButton, "pay:start")
+        .row().url(ui.supportButton, supportUrl());
       await bot.api.sendMessage(
         sub.userId,
         ui.reminder(sub.activeUntil.toLocaleDateString(localeFor(lang))),
@@ -112,7 +114,8 @@ async function run(bot: Bot) {
       if (!await markExpired(userId)) continue;
       const lang = await getUserLanguage(userId);
       const ui = c(lang);
-      const kb = new InlineKeyboard().text(ui.returnButton, "pay:start");
+      const kb = new InlineKeyboard().text(ui.returnButton, "pay:start")
+        .row().url(ui.supportButton, supportUrl());
       await bot.api.sendMessage(
         userId,
         ui.expired,

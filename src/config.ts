@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { z } from "zod";
+import { normalizeWhatsAppPhone } from "./whatsapp_phone.js";
 
 const schema = z.object({
   BOT_TOKEN: z.string().min(10),
@@ -11,8 +12,6 @@ const schema = z.object({
   PAID_MAIN_CHAT_ID: z.string().regex(/^-\d+$/).optional(),
   NEWS_TARGET_CHAT_IDS: z.string().default(""),
   TALK_CHAT_ID: z.string().regex(/^-\d+$/).optional(),
-  KASPI_PAY_URL: z.string().url().default("https://pay.kaspi.kz/pay/8j1mpcx4"),
-  KASPI_MERCHANT_BIN: z.string().regex(/^\d{12}$/),
   KASPI_RECEIPT_MAX_AGE_MINUTES: z.coerce.number().int().positive().default(1440),
   OPENAI_API_KEY: z.string().min(20).optional(),
   OPENAI_MODEL: z.string().min(1).default("gpt-5.6-luna"),
@@ -24,7 +23,7 @@ const schema = z.object({
   META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).optional(),
   PUBLIC_BASE_URL: z.string().url().optional(),
   RAILWAY_PUBLIC_DOMAIN: z.string().min(1).optional(),
-  SUPPORT_PHONE: z.string().default("+77071937378"),
+  SUPPORT_PHONE: z.string().transform(normalizeWhatsAppPhone).pipe(z.string().min(1)),
   SUBSCRIPTION_PRICE: z.coerce.number().int().positive().default(5000),
   SUBSCRIPTION_DAYS: z.coerce.number().int().positive().default(30),
   OFFER_URL: z.string().url(),
